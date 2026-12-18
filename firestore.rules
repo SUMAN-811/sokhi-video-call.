@@ -1,0 +1,52 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isSelf(uid) { return signedIn() && request.auth.uid == uid; }
+
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create, update: if isSelf(uid);
+      allow delete: if false;
+    }
+
+    match /waitingRoom/{uid} {
+      allow read: if signedIn();
+      allow create, delete: if isSelf(uid);
+      allow update: if isSelf(uid) ||
+        (signedIn() && resource.data.callId == null &&
+         resource.data.matchedBy == null &&
+         request.resource.data.matchedBy == request.auth.uid &&
+         request.resource.data.callId is string);
+    }
+
+    match /calls/{callId} {
+      allow read: if signedIn() &&
+        (request.auth.uid == resource.data.callerId ||
+         request.auth.uid == resource.data.calleeId);
+      allow create: if signedIn() &&
+        request.auth.uid == request.resource.data.callerId;
+      allow update: if signedIn() &&
+        (request.auth.uid == resource.data.callerId ||
+         request.auth.uid == resource.data.calleeId);
+      allow delete: if signedIn() &&
+        (request.auth.uid == resource.data.callerId ||
+         request.auth.uid == resource.data.calleeId);
+
+      match /signals/{signalId} {
+        allow read, create, update, delete: if signedIn() &&
+          exists(/databases/$(database)/documents/calls/$(callId)) &&
+          (request.auth.uid ==
+             get(/databases/$(database)/documents/calls/$(callId)).data.callerId ||
+           request.auth.uid ==
+             get(/databases/$(database)/documents/calls/$(callId)).data.calleeId);
+      }
+    }
+
+    match /reports/{reportId} {
+      allow create: if signedIn() &&
+        request.resource.data.reporterId == request.auth.uid;
+      allow read, update, delete: if false;
+    }
+  }
+}
